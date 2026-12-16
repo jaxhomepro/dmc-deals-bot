@@ -45,6 +45,8 @@ AREA_NAMES = {"DUBAI MARITIME CITY", "MADINAT DUBAI ALMELAHEYAH"}
 DUBAI_TZ = dt.timezone(dt.timedelta(hours=4))
 PAGE_SIZE = 1000
 SQM_TO_SQFT = 10.7639
+AED_PER_USD = 3.6725  # AED is pegged to the dollar
+HISTORY_FILE = os.path.join(HERE, "docs", "deals.json")
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"
 
 
@@ -77,7 +79,10 @@ def http_json(url, payload=None, headers=None, timeout=60):
 def fetch_dld(days):
     """All DLD transactions registered in the last `days` days (all areas)."""
     today = dt.datetime.now(DUBAI_TZ).date()
-    start = today - dt.timedelta(days=days)
+    return fetch_dld_range(today - dt.timedelta(days=days), today)
+
+
+def fetch_dld_range(start, today):
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json",
@@ -125,7 +130,8 @@ def tx_key(r):
 # ---------------------------------------------------------------- formatting
 def fmt_aed(v):
     try:
-        return "AED {:,.0f}".format(float(v))
+        v = float(v)
+        return "AED {:,.0f} (${:,.0f})".format(v, v / AED_PER_USD)
     except (TypeError, ValueError):
         return "n/a"
 
@@ -142,7 +148,8 @@ def format_msg(r):
         sqft = sqm * SQM_TO_SQFT
         size_line = "{:,.0f} sqft ({:,.1f} m²)".format(sqft, sqm)
         if value and sqft:
-            psf_line = "\n💲 <b>{:,.0f} AED/sqft</b>".format(float(value) / sqft)
+            psf = float(value) / sqft
+            psf_line = "\n💲 <b>{:,.0f} AED/sqft</b> (${:,.0f}/sqft)".format(psf, psf / AED_PER_USD)
     except (TypeError, ValueError):
         pass
 
@@ -209,6 +216,61 @@ def save_state(state):
     os.replace(tmp, STATE_FILE)
 
 
+# ---------------------------------------------------------------- history (dashboard data)
+def compact(r):
+    def num(x):
+        try:
+            return round(float(x), 2)
+        except (TypeError, ValueError):
+            return None
+    return {
+        "k": tx_key(r),
+        "n": r.get("TRANSACTION_NUMBER"),
+        "d": (r.get("INSTANCE_DATE") or "")[:16],
+        "g": r.get("GROUP_EN"),
+        "p": r.get("PROCEDURE_EN"),
+        "o": r.get("IS_OFFPLAN_EN"),
+        "proj": r.get("PROJECT_EN") or r.get("MASTER_PROJECT_EN"),
+        "rooms": r.get("ROOMS_EN"),
+        "type": r.get("PROP_SB_TYPE_EN") or r.get("PROP_TYPE_EN"),
+        "sqm": num(r.get("ACTUAL_AREA") or r.get("PROCEDURE_AREA")),
+        "aed": num(r.get("TRANS_VALUE")),
+    }
+
+
+def update_history(rows):
+    """Merge Maritime City deals into docs/deals.json (read by the dashboard)."""
+    hist = {}
+    if os.path.exists(HISTORY_FILE):
+        with open(HISTORY_FILE) as f:
+            hist = {d["k"]: d for d in json.load(f)["deals"]}
+    before = len(hist)
+    for r in rows:
+        if is_maritime(r):
+            hist[tx_key(r)] = compact(r)
+    deals = sorted(hist.values(), key=lambda d: d["d"], reverse=True)
+    os.makedirs(os.path.dirname(HISTORY_FILE), exist_ok=True)
+    out = {"updated": dt.datetime.now(DUBAI_TZ).strftime("%Y-%m-%d %H:%M"),
+           "aed_per_usd": AED_PER_USD, "deals": deals}
+    tmp = HISTORY_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(out, f, separators=(",", ":"), ensure_ascii=False)
+    os.replace(tmp, HISTORY_FILE)
+    return len(hist) - before
+
+
+def build_history(days):
+    """One-off: load the last `days` days of DLD data, a month at a time."""
+    today = dt.datetime.now(DUBAI_TZ).date()
+    end = today
+    while end > today - dt.timedelta(days=days):
+        start = max(end - dt.timedelta(days=30), today - dt.timedelta(days=days))
+        rows = fetch_dld_range(start, end)
+        added = update_history(rows)
+        log("History %s..%s: %d rows, +%d Maritime deals" % (start, end, len(rows), added))
+        end = start - dt.timedelta(days=1)
+
+
 # ---------------------------------------------------------------- main loop
 def poll(args, cfg):
     state = load_state()
@@ -219,6 +281,8 @@ def poll(args, cfg):
 
     lookback = max(cfg["lookback"], args.backfill if first_run else 0)
     rows = fetch_dld(lookback)
+    if not args.dry_run:
+        update_history(rows)
     deals = [r for r in rows if is_maritime(r)]
     if cfg["groups"]:
         deals = [r for r in deals if (r.get("GROUP_EN") or "").lower() in cfg["groups"]]
@@ -268,7 +332,12 @@ def main():
     p.add_argument("--dry-run", action="store_true", help="print messages, don't send or save state")
     p.add_argument("--backfill", type=int, default=0, metavar="DAYS",
                    help="on first run, send deals from the last DAYS days instead of skipping them")
+    p.add_argument("--build-history", type=int, default=0, metavar="DAYS",
+                   help="fill docs/deals.json with the last DAYS days of deals, then exit")
     args = p.parse_args()
+    if args.build_history:
+        build_history(args.build_history)
+        return
 
     cfg = {
         "token": os.environ.get("TG_BOT_TOKEN", ""),
