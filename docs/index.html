@@ -98,9 +98,6 @@
     <div class="seg" id="f-plan">
       <button data-v="all" class="on">All</button><button data-v="Off-Plan">Off-plan</button><button data-v="Ready">Ready</button>
     </div>
-    <div class="seg" id="f-cur">
-      <button data-v="AED" class="on">AED</button><button data-v="USD">USD $</button>
-    </div>
   </div>
 
   <div class="kpis">
@@ -157,6 +154,8 @@ function money(v, cur, short) {
   }
   return p + Math.round(v).toLocaleString("en-US");
 }
+const both = (aed, short) => aed == null || isNaN(aed) ? "–" : money(aed, "AED", short) + " · " + money(aed / RATE, "USD", short);
+const bothHtml = (aed, short) => aed == null || isNaN(aed) ? "–" : money(aed, "AED", short) + ' <span class="muted">' + money(aed / RATE, "USD", short) + "</span>";
 const psf = d => d.aed && d.sqm ? d.aed / (d.sqm * SQFT) : null;
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const isDanube = d => /danube/i.test(d.proj || "");
@@ -263,23 +262,23 @@ function render() {
   pills.style.display = danube ? "" : "none";
   if (danube) pills.innerHTML = ranked.map(([p, ds]) => {
     const ps = median(ds.map(psf).filter(Boolean));
-    return `<div class="pill"><b>${esc(prettyProj(p))}</b><span>${ds.length} deals · ${money(conv(ps), cur)}/sqft</span></div>`;
+    return `<div class="pill"><b>${esc(prettyProj(p))}</b><span>${ds.length} deals · ${both(ps)} /sqft</span></div>`;
   }).join("") || `<div class="pill"><b>No Danube deals in this period</b></div>`;
 
   const keys = allBuckets(), per = state.range <= 30 ? "per day" : "per week";
   const by = Object.fromEntries(keys.map(k => [k, []]));
   rows.forEach(d => { const k = bucketKey(d.d); if (by[k]) by[k].push(d); });
   document.getElementById("t-count").textContent = "📊 Deals " + per;
-  document.getElementById("t-vol").textContent = "💵 Total value " + per + " (" + cur + ")";
-  document.getElementById("t-psf").textContent = "📈 Median price per sqft " + per + " (" + cur + ")";
+  document.getElementById("t-vol").textContent = "💵 Total value " + per + " (AED · USD)";
+  document.getElementById("t-psf").textContent = "📈 Median price per sqft " + per + " (AED · USD)";
   chart("c-count", "bar", keys, keys.map(k => by[k].length), v => Math.round(v).toLocaleString("en-US") + (v === 1 ? " deal" : " deals"));
-  chart("c-vol", "bar", keys, keys.map(k => conv(by[k].reduce((a, d) => a + (d.aed || 0), 0))), v => money(v, cur, true));
-  chart("c-psf", "line", keys, keys.map(k => conv(median(by[k].map(psf).filter(Boolean)))), v => money(v, cur));
+  chart("c-vol", "bar", keys, keys.map(k => by[k].reduce((a, d) => a + (d.aed || 0), 0)), (v, tick) => tick ? money(v, "AED", true) : both(v, true));
+  chart("c-psf", "line", keys, keys.map(k => median(by[k].map(psf).filter(Boolean))), (v, tick) => tick ? money(v, "AED") : both(v));
 
   if (danube) {
     const isOceanz = d => /oceanz/i.test(d.proj || "");
     const oc_by = k => by[k].filter(isOceanz);
-    const medPsf = ds => conv(median(ds.map(psf).filter(Boolean)));
+    const medPsf = ds => median(ds.map(psf).filter(Boolean));
     const c1 = css("--cat-1"), c2 = css("--cat-2");
     lines("c-tr-n", keys, [
       { name: "All Danube", color: c2, data: keys.map(k => by[k].length) },
@@ -288,29 +287,29 @@ function render() {
     lines("c-tr-p", keys, [
       { name: "All Danube", color: c2, data: keys.map(k => medPsf(by[k])) },
       { name: "Oceanz 1+2+3", color: c1, data: keys.map(k => medPsf(oc_by(k))) },
-    ], v => money(v, cur, true));
+    ], (v, tick) => tick ? money(v, "AED", true) : both(v));
     document.getElementById("t-tr-n").textContent = "🚀 Danube vs Oceanz · sales " + per;
-    document.getElementById("t-tr-p").textContent = "💎 Danube vs Oceanz · median price per sqft (" + cur + ")";
+    document.getElementById("t-tr-p").textContent = "💎 Danube vs Oceanz · median price per sqft (AED · USD)";
   }
 
   document.getElementById("t-proj").textContent = danube ? "🏆 Danube projects" : "🏆 Top projects";
   document.getElementById("projects").innerHTML =
-    `<thead><tr><th>Project</th><th class="num">Deals</th><th class="num">Total (${cur})</th><th class="num">Median price</th><th class="num">Median / sqft</th></tr></thead><tbody>` +
+    `<thead><tr><th>Project</th><th class="num">Deals</th><th class="num">Total</th><th class="num">Median price</th><th class="num">Median / sqft</th></tr></thead><tbody>` +
     (ranked.slice(0, 12).map(([p, ds]) => {
       const pr = ds.map(d => d.aed).filter(Boolean), ps = ds.map(psf).filter(Boolean);
-      return `<tr><td>${esc(prettyProj(p))}</td><td class="num">${ds.length}</td><td class="num">${money(conv(pr.reduce((a, b) => a + b, 0)), cur, true)}</td>` +
-        `<td class="num">${money(conv(median(pr)), cur, true)}</td><td class="num">${money(conv(median(ps)), cur)}</td></tr>`;
+      return `<tr><td>${esc(prettyProj(p))}</td><td class="num">${ds.length}</td><td class="num">${bothHtml(pr.reduce((a, b) => a + b, 0), true)}</td>` +
+        `<td class="num">${bothHtml(median(pr), true)}</td><td class="num">${bothHtml(median(ps))}</td></tr>`;
     }).join("") || `<tr><td class="muted">No deals in this period</td></tr>`) + "</tbody>";
 
   document.getElementById("latest").innerHTML =
-    `<thead><tr><th>When</th><th>Project</th><th>Unit</th><th class="num">Size</th><th class="num">Price (AED)</th><th class="num">Price (USD)</th><th class="num">${cur}/sqft</th></tr></thead><tbody>` +
+    `<thead><tr><th>When</th><th>Project</th><th>Unit</th><th class="num">Size</th><th class="num">Price AED</th><th class="num">Price USD</th><th class="num">Per sqft</th></tr></thead><tbody>` +
     (rows.slice(0, 50).map(d => `<tr><td>${esc(d.d.slice(0, 10))} <span class="muted">${esc(d.d.slice(11, 16))}</span></td>` +
       `<td>${esc(prettyProj(d.proj))} <span class="tag">${esc(d.o === "Off-Plan" ? "off-plan" : d.o === "Ready" ? "ready" : d.o)}</span>${d.g !== "Sales" ? ` <span class="tag">${esc(d.g)}</span>` : ""}</td>` +
       `<td>${esc([d.rooms !== "NA" ? d.rooms : "", d.type].filter(Boolean).join(" "))}</td>` +
       `<td class="num">${d.sqm ? Math.round(d.sqm * SQFT).toLocaleString("en-US") + " sqft" : "–"}</td>` +
       `<td class="num">${d.aed ? Math.round(d.aed).toLocaleString("en-US") : "–"}</td>` +
       `<td class="num">${d.aed ? "$" + Math.round(d.aed / RATE).toLocaleString("en-US") : "–"}</td>` +
-      `<td class="num">${psf(d) ? Math.round(conv(psf(d))).toLocaleString("en-US") : "–"}</td></tr>`).join("") ||
+      `<td class="num">${psf(d) ? bothHtml(psf(d)) : "–"}</td></tr>`).join("") ||
     `<tr><td class="muted">No deals in this period</td></tr>`) + "</tbody>";
 }
 
@@ -324,7 +323,7 @@ function bindSeg(id, key, num) {
   });
 }
 bindSeg("tabs", "tab"); bindSeg("f-range", "range", true); bindSeg("f-group", "group");
-bindSeg("f-plan", "plan"); bindSeg("f-cur", "cur");
+bindSeg("f-plan", "plan");
 if (location.hash === "#danube") document.querySelector('#tabs [data-v="danube"]').click();
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => DATA && render());
 
