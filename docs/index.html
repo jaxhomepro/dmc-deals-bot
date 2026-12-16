@@ -114,6 +114,8 @@
     <div class="card"><h2 id="t-tr-p">💎 Danube vs Oceanz · price per sqft</h2><div class="legend"><span><i style="background:var(--cat-2)"></i>All Danube</span><span><i style="background:var(--cat-1)"></i>Oceanz 1 + 2 + 3</span></div><div class="chartbox"><canvas id="c-tr-p"></canvas></div></div>
   </div>
 
+  <div class="card" style="margin-bottom:14px"><h2>📅 Deals per month <span class="muted" style="font-weight:400;font-size:12px">· last 12 months · hover for total value</span></h2><div class="chartbox"><canvas id="c-month"></canvas></div></div>
+
   <div class="charts">
     <div class="card"><h2 id="t-count">Deals</h2><div class="chartbox"><canvas id="c-count"></canvas></div></div>
     <div class="card"><h2 id="t-vol">Total value</h2><div class="chartbox"><canvas id="c-vol"></canvas></div></div>
@@ -161,8 +163,8 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "
 const isDanube = d => /danube/i.test(d.proj || "");
 const prettyProj = p => state.tab === "danube" ? String(p).replace(/\s*by danube\s*/i, "") : p;
 
-function filtered() {
-  const since = new Date(Date.now() - state.range * 864e5).toISOString().slice(0, 10);
+function filtered(days) {
+  const since = new Date(Date.now() - (days || state.range) * 864e5).toISOString().slice(0, 10);
   return DATA.deals.filter(d =>
     d.d.slice(0, 10) >= since &&
     (state.tab !== "danube" || isDanube(d)) &&
@@ -290,6 +292,27 @@ function render() {
     ], (v, tick) => tick ? money(v, "AED", true) : both(v));
     document.getElementById("t-tr-n").textContent = "🚀 Danube vs Oceanz · sales " + per;
     document.getElementById("t-tr-p").textContent = "💎 Danube vs Oceanz · median price per sqft (AED · USD)";
+  }
+
+  // Deals per month, last 12 months (ignores the date-range filter)
+  const months = [];
+  for (let i = 11; i >= 0; i--) { const m = new Date(); m.setUTCDate(1); m.setUTCMonth(m.getUTCMonth() - i); months.push(m.toISOString().slice(0, 7)); }
+  const byM = Object.fromEntries(months.map(m => [m, { n: 0, v: 0 }]));
+  filtered(370).forEach(d => { const m = byM[d.d.slice(0, 7)]; if (m) { m.n++; m.v += d.aed || 0; } });
+  {
+    const c1 = css("--series-1"), grid = css("--grid"), txt = css("--text-secondary");
+    if (charts.month) charts.month.destroy();
+    charts.month = new Chart(document.getElementById("c-month"), {
+      type: "bar",
+      data: { labels: months.map(m => new Date(m + "-01T00:00:00Z").toLocaleDateString("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" })),
+              datasets: [{ data: months.map(m => byM[m].n), backgroundColor: c1, borderRadius: { topLeft: 4, topRight: 4 }, borderSkipped: "bottom", categoryPercentage: 0.75, barPercentage: 0.9 }] },
+      options: { maintainAspectRatio: false, animation: { duration: 400 },
+        plugins: { legend: { display: false }, tooltip: { padding: 10, cornerRadius: 10, displayColors: false, callbacks: {
+          label: it => it.parsed.y + " deals",
+          afterLabel: it => both(byM[months[it.dataIndex]].v, true) } } },
+        scales: { x: { grid: { display: false }, ticks: { color: txt }, border: { color: grid } },
+                  y: { beginAtZero: true, grid: { color: grid }, border: { display: false }, ticks: { color: txt, maxTicksLimit: 5, precision: 0 } } } },
+    });
   }
 
   document.getElementById("t-proj").textContent = danube ? "🏆 Danube projects" : "🏆 Top projects";
