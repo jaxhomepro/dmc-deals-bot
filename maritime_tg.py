@@ -243,12 +243,17 @@ def update_history(rows):
     hist = {}
     if os.path.exists(HISTORY_FILE):
         with open(HISTORY_FILE) as f:
-            hist = {d["k"]: d for d in json.load(f)["deals"]}
+            old_deals = json.load(f)["deals"]
+            hist = {d["k"]: d for d in old_deals}
+    else:
+        old_deals = []
     before = len(hist)
     for r in rows:
         if is_maritime(r):
             hist[tx_key(r)] = compact(r)
     deals = sorted(hist.values(), key=lambda d: d["d"], reverse=True)
+    if os.path.exists(HISTORY_FILE) and deals == old_deals:
+        return 0  # nothing changed: don't touch the file (avoids a site rebuild)
     os.makedirs(os.path.dirname(HISTORY_FILE), exist_ok=True)
     out = {"updated": dt.datetime.now(DUBAI_TZ).strftime("%Y-%m-%d %H:%M"),
            "aed_per_usd": AED_PER_USD, "deals": deals}
